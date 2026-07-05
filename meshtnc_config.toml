@@ -1,0 +1,38 @@
+# Which interfaces are we using
+interfaces = ["meshtnc"]
+
+# Which devices are we running
+devices = ["room"]
+
+[dispatcher]
+pass_internal = true
+
+# MeshTNC interface via USB serial to Heltec V4
+[interface.meshtnc]
+frequency = 910525000
+sf = 7
+bw = 62500
+cr = 5
+port = "/dev/ttyACM0"
+
+# Room server device
+[device.room]
+name = "AlwaysRoom4Pi"
+privatekey = "6a37c95f9c77ac30669c4a17da4ff37967244c84187d2d498ad48d77432903bc"
+message_store = "/home/trevor/meshcore-pi/room_messages.db"  # default: room_messages.db in working dir
+message_limit = 500 
+
+# Welcome message sent to new clients on first connect
+welcome = "Welcome. Please play nicely."
+
+# Admin password (full access)
+admin.password = "278256"
+
+# Guest access — pick one of these three approaches:
+#guest.open = true          # anyone can join, no password needed
+guest.password = "horine"   # require a password to join
+# (comment out guest.open and uncomment above to require password)
+
+# Advert behaviour
+advert.direct = 60          # send direct advert every 60 minutes
+advert.flood = 6           # send flood advert every 6 hour

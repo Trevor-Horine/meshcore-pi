@@ -1,10 +1,17 @@
-
 # Room server
+# Patched to add SQLite-backed persistent message storage.
+# Original in-memory deque is kept as the active working cache;
+# SQLite is added underneath for persistence across restarts/power loss.
+#
+# New config.toml options under [device.room]:
+#   message_store = "room_messages.db"   # path to SQLite DB file (default: room_messages.db)
+#   message_limit = 500                  # max messages to retain (default: 500)
 
 import asyncio
 from aiotools import TaskGroup, current_taskgroup
 import struct
 import time
+import sqlite3                           # ADDED: stdlib, no extra install needed
 from binascii import unhexlify, hexlify
 from collections import deque
 
@@ -63,8 +70,82 @@ class Room(CLIDevice):
         # Flag for new message
         self.newmessage = asyncio.Event()
 
-        # Message queue
-        self.messagequeue = deque(maxlen=32)
+        # --- ADDED: persistent message store configuration ---
+        self._db_path = config.get('message_store', 'room_messages.db')
+        self.message_limit = int(config.get('message_limit', 500))
+        self._init_db()
+
+        # Message queue — now seeded from DB on startup instead of starting empty.
+        # maxlen matches message_limit so the deque and DB stay in sync.
+        self.messagequeue = deque(maxlen=self.message_limit)
+        self._load_messages()
+        # --- END ADDED ---
+
+
+    # --- ADDED: SQLite helper methods ---
+
+    def _init_db(self):
+        """Create the messages table and index if they don't already exist."""
+        with sqlite3.connect(self._db_path) as conn:
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS messages (
+                    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                    timestamp INTEGER NOT NULL,
+                    pubkey    BLOB    NOT NULL,
+                    text      BLOB    NOT NULL
+                )
+            ''')
+            conn.execute(
+                'CREATE INDEX IF NOT EXISTS idx_timestamp ON messages (timestamp)'
+            )
+            conn.commit()
+        logger.info(f"Message store: {self._db_path} (limit {self.message_limit})")
+
+    def _load_messages(self):
+        """
+        Load the most recent messages from the DB into the in-memory deque.
+        Called once at startup; after this, the deque is the working copy.
+        """
+        with sqlite3.connect(self._db_path) as conn:
+            rows = conn.execute(
+                '''SELECT timestamp, pubkey, text FROM messages
+                   ORDER BY timestamp DESC LIMIT ?''',
+                (self.message_limit,)
+            ).fetchall()
+        print(f"[roomserver] Loaded {len(rows)} messages from {self._db_path}")  # ADD THIS LINE
+        # Rows come back newest-first; reverse so deque ends up oldest→newest
+        for timestamp, pubkey, text in reversed(rows):
+            msg = object.__new__(Message)   # bypass __init__ to set timestamp manually
+            msg.timestamp = timestamp
+            msg.pubkey    = bytes(pubkey)
+            msg.text      = bytes(text)
+            self.messagequeue.append(msg)
+
+        logger.info(f"Loaded {len(rows)} messages from {self._db_path}")
+
+    def _save_message(self, message):
+        """
+        Persist a single message to SQLite, then prune rows beyond message_limit.
+        Runs synchronously — at LoRa data rates this is safe; the write takes <1 ms.
+        """
+        with sqlite3.connect(self._db_path) as conn:
+            conn.execute(
+                'INSERT INTO messages (timestamp, pubkey, text) VALUES (?, ?, ?)',
+                (message.timestamp, bytes(message.pubkey), bytes(message.text))
+            )
+            # Keep only the newest message_limit rows
+            conn.execute(
+                '''DELETE FROM messages
+                   WHERE id NOT IN (
+                       SELECT id FROM messages
+                       ORDER BY timestamp DESC
+                       LIMIT ?
+                   )''',
+                (self.message_limit,)
+            )
+            conn.commit()
+
+    # --- END ADDED ---
 
 
     async def rx_cli_data(self, rx_packet:packet.MC_Text):
@@ -114,7 +195,9 @@ class Room(CLIDevice):
             text = text[0:packet.MC_Packet.MAX_TEXT_MESSAGE - 4]
             logger.debug(f"Truncating message to {len(text)} bytes")
 
-        self.messagequeue.append(Message(text, rx_packet.source.pubkey))
+        msg = Message(text, rx_packet.source.pubkey)
+        self.messagequeue.append(msg)
+        self._save_message(msg)          # ADDED: persist to SQLite
 
         self.stats['room.posted'] += 1
 

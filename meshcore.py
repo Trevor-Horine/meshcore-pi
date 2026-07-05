@@ -65,6 +65,27 @@ async def stats_printer():
                 print(f"  {k}: {stats[k]}")
         await asyncio.sleep(300)
 
+async def announcement_listener(room, socket_path='/tmp/meshcore-announce.sock'):
+    import os
+    if os.path.exists(socket_path):
+        os.remove(socket_path)
+
+    async def handle(reader, writer):
+        try:
+            data = await reader.read(200)
+            text = data.decode('utf-8', errors='replace').strip()
+            if text:
+                room.post_announcement(text)
+        except Exception as e:
+            logger.error(f"Announcement listener error: {e}")
+        finally:
+            writer.close()
+
+    server = await asyncio.start_unix_server(handle, path=socket_path)
+    logger.info(f"Announcement listener started on {socket_path}")
+    async with server:
+        await server.serve_forever()
+
 ###
 ### Main program
 ###
@@ -207,6 +228,16 @@ async def main():
 
             print(f"Started {d.internalname}, {d.me.name.decode(errors='replace')}")
 
+        for d in devices:
+            if hasattr(d, 'post_announcement'):
+                tg.create_task(announcement_listener(d))
+        
+        # Start PiSugar charging monitor for room devices   ← ADD THIS BLOCK
+        for d in devices:
+            if hasattr(d, 'post_announcement'):
+                from pisugar_monitor import pisugar_monitor
+                tg.create_task(pisugar_monitor(d, config))
+        
         # Start stats printer
         # Writes stats every 5 minutes to stdout; disabled by default
         # tg.create_task(stats_printer())
