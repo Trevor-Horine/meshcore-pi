@@ -195,6 +195,14 @@ for device in device_list:
 
         repeater = Repeater(me, ids, dispatcher, hardware, data)
         devices.append(repeater)
+    
+    elif device_type == "bot":
+        me = SelfIdentity(private_key=private_key, name=name, latlon=latlon, devicetype=AdvertType.CHAT)
+
+        from botnode import BotNode
+
+        bot = BotNode(me, ids, dispatcher, data)
+        devices.append(bot)
 
     else:
         logger.error(f"Device {device} is unknown type {device_type}")
@@ -232,11 +240,9 @@ async def main():
             if hasattr(d, 'post_announcement'):
                 tg.create_task(announcement_listener(d))
         
-        # Start PiSugar charging monitor for room devices   ← ADD THIS BLOCK
-        for d in devices:
-            if hasattr(d, 'post_announcement'):
-                from pisugar_monitor import pisugar_monitor
-                tg.create_task(pisugar_monitor(d, config))
+         # Start PiSugar monitor (writes to bot alert socket on charger disconnect)
+        from pisugar_monitor import pisugar_monitor
+        tg.create_task(pisugar_monitor(None, config))
         
         # Start stats printer
         # Writes stats every 5 minutes to stdout; disabled by default

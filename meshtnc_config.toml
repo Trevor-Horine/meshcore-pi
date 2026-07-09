@@ -2,7 +2,7 @@
 interfaces = ["meshtnc"]
 
 # Which devices are we running
-devices = ["room"]
+devices = ["room", "bot"]
 
 [dispatcher]
 pass_internal = true
@@ -13,7 +13,7 @@ frequency = 910525000
 sf = 7
 bw = 62500
 cr = 5
-port = "/dev/ttyACM0"
+port = "/dev/ttyUSB0"
 
 # Room server device
 [device.room]
@@ -36,3 +36,17 @@ guest.password = "horine"   # require a password to join
 # Advert behaviour
 advert.direct = 60          # send direct advert every 60 minutes
 advert.flood = 6           # send flood advert every 6 hour
+
+# bot device for notifications
+[device.bot]
+name = "AlertBot"
+privatekey = "2d99837cbd5f1ec22ef646473a8c6edc664cdd21b76c45cc49735a05486c4144"
+alert_pubkey = "8d4242c8ade14c752a574577d049c25300e0977fc0151136b243bbb15fd5dbb6"      # your phone's full hex pubkey
+contacts = "/home/trevor/meshcore-pi/contacts.txt"
+advert_interval = 300             # flood advert every 5 minutes
+socket = "/tmp/meshcore-alert.sock"
+
+[pisugar]
+interval = 30    # polls every 30 seconds
+model = "v3"
+low_battery = 30

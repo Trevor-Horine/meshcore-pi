@@ -114,6 +114,7 @@ async def pisugar_monitor(room, config=None):
         socket_path = config.get('pisugar.socket', PISUGAR_SOCK_DEFAULT)
         interval    = int(config.get('pisugar.interval', POLL_INTERVAL_DEFAULT))
         model_cfg   = config.get('pisugar.model', 'auto')
+        low_battery_pct = float(config.get('pisugar.low_battery', 30))
     else:
         socket_path = PISUGAR_SOCK_DEFAULT
         interval    = POLL_INTERVAL_DEFAULT
@@ -132,6 +133,7 @@ async def pisugar_monitor(room, config=None):
         logger.info(f"PiSugar model set by config: {model}")
 
     was_charging = None  # None = unknown (startup state)
+    low_battery_alerted = False
 
     while True:
         charging = await _is_charging(socket_path, model)
@@ -157,19 +159,37 @@ async def pisugar_monitor(room, config=None):
                 msg = "⚡ External power disconnected. Running on battery."
 
             logger.info(f"PiSugar: charger disconnected — posting announcement: {msg}")
-            print(f"[pisugar] room object type: {type(room)}")
-            print(f"[pisugar] has send_direct_alert: {hasattr(room, 'send_direct_alert')}")
             try:
-                await room.send_direct_alert(msg)
+                reader, writer = await asyncio.open_unix_connection('/tmp/meshcore-alert.sock')
+                writer.write(msg.encode('utf-8'))
+                await writer.drain()
+                writer.close()
             except Exception as e:
-                print(f"[pisugar] ERROR calling send_direct_alert: {e}")
-                import traceback
-                traceback.print_exc()
+                logger.error(f"PiSugar: failed to send alert: {e}")
             was_charging = False
 
         elif not was_charging and charging:
             # Charger reconnected — update state silently, no announcement
             logger.info("PiSugar: charger reconnected, not announcing")
             was_charging = True
+        
+        if not charging and not low_battery_alerted:
+            level_str = await _get_battery_level(socket_path)
+            if level_str is not None:
+                try:
+                    level = float(level_str.replace('%', ''))
+                    if level <= low_battery_pct:
+                        msg = f"🔋 Battery low ({level_str}). Shutting down soon."
+                        logger.info(f"PiSugar: low battery — sending alert")
+                        try:
+                            reader, writer = await asyncio.open_unix_connection('/tmp/meshcore-alert.sock')
+                            writer.write(msg.encode('utf-8'))
+                            await writer.drain()
+                            writer.close()
+                            low_battery_alerted = True    # only alert once per discharge cycle
+                        except Exception as e:
+                            logger.error(f"PiSugar: failed to send low battery alert: {e}")
+                except ValueError:
+                    pass
 
         await asyncio.sleep(interval)
